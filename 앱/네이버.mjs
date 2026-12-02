@@ -21,7 +21,7 @@ import {dirname, join} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {처방 as 승인글처방, 잠금으로, 오류한줄} from "./승인글.mjs";
 
-export const 버전 = "2026-10-14a";
+export const 버전 = "2026-12-02a";
 
 const 여기 = dirname(fileURLToPath(import.meta.url));
 const 프로그램폴더 = join(여기, "네이버");
@@ -34,7 +34,8 @@ const 원장파일 = (작업폴더) => join(작업폴더, "애드센스 승인�
 // 100만 토큰당 달러. 글 모델·그림 모델 공식 단가가 바뀌면 여기만 고친다 (그림은 토큰 기준 추정값).
 // OpenAI 공식 가격표(2026-09-23 확인). 사진도 토큰으로 센다 (사진 모델은 입력=글 프롬프트, 출력=그림 토큰).
 const 단가 = {"gpt-5.4-mini": {input: 0.75, output: 4.5}, "gpt-5.4": {input: 2.5, output: 15}, "gpt-5.2": {input: 1.75, output: 14},
-  "gpt-image-1-mini": {input: 2, output: 8}, "gpt-image-2": {input: 5, output: 30}, "gpt-image-1": {input: 5, output: 40}};
+  "gpt-image-1-mini": {input: 2, output: 8}, "gpt-image-2": {input: 5, output: 30}, "gpt-image-1": {input: 5, output: 40},
+  "gpt-image-2.6-flare": {input: 5, output: 30}}; // 2026-12-02 가격표: gpt-image-2 가 끝나면 그림그리기가 넘어가는 모델
 const 사진한장 = {};
 const 원달러 = 1543.57527;
 

@@ -15,7 +15,7 @@ import {fileURLToPath} from "node:url";
 import {Worker} from "node:worker_threads";
 import {homedir} from "node:os";
 
-export const 버전 = "2026-10-17a";
+export const 버전 = "2026-12-02a";
 
 const 여기 = dirname(fileURLToPath(import.meta.url));            // <임시>/앱
 const 프로그램폴더 = join(여기, "..", "99_절대_건들지마세요_프로그램파일");
@@ -573,6 +573,9 @@ const 처방표 = [
     원인: "OpenAI 크레딧이 없어요", 할일: "platform.openai.com → Settings → Billing 에서 크레딧을 충전(5달러부터)한 뒤, 다시 '승인글 자동화 시작해' 라고 하세요."},
   {종류: "내설정", 패턴: /Incorrect API key|invalid_api_key|키가 맞지 않습니다|OpenAI[^\n]{0,40}\b401\b/i,
     원인: "OpenAI 키가 틀렸어요", 할일: "platform.openai.com → API keys 에서 키를 새로 만들어 키설정.txt 첫 줄(sk-…)을 바꾸고 다시 끌어다 놓으세요."},
+  // 2026-12-02: OpenAI 가 모델을 끝내면 "The model 'gpt-image-1-mini' does not exist." 가 온다 (예전엔 모르는 오류로 빠져 '10분 뒤 다시' 가 나갔다)
+  {종류: "OpenAI", 패턴: /model[^\n]{0,80}does not exist/i,
+    원인: "OpenAI 가 쓰던 그림 모델을 끝냈어요", 할일: "새 채팅에서 다시 '승인글 자동화 시작해' 라고 하세요. 프로그램이 새 모델로 바꿔 만들어요. 이미 만든 임시글은 그대로 있고, 안 쓴 제목부터 이어서 만들어요."},
   {종류: "OpenAI", 패턴: /model_not_found|does not have access to model|model[^\n]{0,40}not found|not supported/i,
     원인: "이 OpenAI 계정이 아직 이 모델을 못 써요", 할일: "platform.openai.com → Billing 에 결제 수단을 등록하고 5달러 이상 충전하면 풀려요. 그 뒤 다시 시작하세요."},
   {종류: "잠시", 패턴: /rate limit|rate_limit|Too Many Requests|OpenAI[^\n]{0,40}\b429\b/i,

@@ -15,7 +15,12 @@ const projectRoot = String(process.env.MAKEIT_PROJECT_ROOT || "").trim() || dirn
 const GPT54_MINI_INPUT_PER_1M = 0.75;
 const GPT54_MINI_OUTPUT_PER_1M = 4.5;
 const DEFAULT_USD_KRW = 1543.57527;
-const DEFAULT_IMAGE_MODEL = "gpt-image-1-mini";
+// 2026-12-02: OpenAI 가 12/1 gpt-image-1-mini·1.5·chatgpt-image-latest 를 끝냈다(gpt-image-1 은 10/23). 저화질 1536x1024 한 장 약 $0.005 (실측 출력 158토큰).
+// gpt-image-2 도 2027-02-10 에 끝난다(공식 표). 그때 "does not exist" 가 나면 NEXT_IMAGE_MODEL 로 한 번 더 만든다 (같은 조건 실측 장당 약 $0.02).
+const DEFAULT_IMAGE_MODEL = "gpt-image-2";
+const NEXT_IMAGE_MODEL = "gpt-image-2.6-flare";
+// 예전에 설치한 .env.local 에 끝난 모델 이름이 남아 있어도 수강생이 손대지 않게 여기서 바꿔 쓴다
+const RETIRED_IMAGE_MODELS = new Set(["gpt-image-1", "gpt-image-1-mini", "gpt-image-1.5", "gpt-image-1.5-2025-12-16", "chatgpt-image-latest", "dall-e-2", "dall-e-3"]);
 const DEFAULT_IMAGE_QUALITY = "low";
 const DEFAULT_IMAGE_SIZE = "1536x1024";
 const DEFAULT_IMAGE_OUTPUT_FORMAT = "jpeg";
@@ -1154,8 +1159,32 @@ function imageExtensionFromMimeType(mimeType, fallback) {
   return fallback === "jpeg" ? "jpg" : fallback;
 }
 
-function estimateImageCostUsd({model, quality, size}) {
+function imageModelName(name) {
+  const model = String(name || "").trim() || DEFAULT_IMAGE_MODEL;
+  return RETIRED_IMAGE_MODELS.has(model) ? DEFAULT_IMAGE_MODEL : model;
+}
+
+// gpt-image-2 계열은 토큰으로 값을 매긴다 (100만 토큰당 달러, OpenAI 가격표 2026-12-02: 글 입력 5 · 그림 입력 8 · 그림 출력 30)
+const IMAGE_TOKEN_PRICE = {
+  "gpt-image-2": {text: 5, imageIn: 8, out: 30},
+  "gpt-image-2.6-flare": {text: 5, imageIn: 8, out: 30},
+  "gpt-image-2.6-sunburst": {text: 5, imageIn: 8, out: 30},
+};
+
+function estimateImageCostUsd({model, quality, size, usage}) {
+  const price = IMAGE_TOKEN_PRICE[model];
+  if (price && usage) {
+    const imageIn = Number(usage.input_tokens_details?.image_tokens || 0);
+    const textIn = Number(usage.input_tokens_details?.text_tokens ?? Math.max(0, Number(usage.input_tokens || 0) - imageIn));
+    return (textIn * price.text + imageIn * price.imageIn + Number(usage.output_tokens || 0) * price.out) / 1_000_000;
+  }
   const table = {
+    "gpt-image-2": {
+      low: {"1536x1024": 0.0052},
+    },
+    "gpt-image-2.6-flare": {
+      low: {"1536x1024": 0.0204},
+    },
     "gpt-image-1-mini": {
       low: {"1024x1024": 0.005, "1024x1536": 0.006, "1536x1024": 0.006},
       medium: {"1024x1024": 0.011, "1024x1536": 0.015, "1536x1024": 0.015},
@@ -1186,33 +1215,42 @@ function buildImagePrompt({title, meta}) {
 }
 
 async function generateFeaturedImage({apiKey, title, meta, usdKrw}) {
-  const imageModel = env.IMAGE_MODEL || DEFAULT_IMAGE_MODEL;
+  let imageModel = imageModelName(env.IMAGE_MODEL);
   const imageQuality = env.IMAGE_QUALITY || DEFAULT_IMAGE_QUALITY;
   const imageSize = env.IMAGE_SIZE || DEFAULT_IMAGE_SIZE;
   const imageOutputFormat = env.IMAGE_OUTPUT_FORMAT || DEFAULT_IMAGE_OUTPUT_FORMAT;
 
-  const response = await fetch(openAiImagesUrl(), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: imageModel,
-      prompt: buildImagePrompt({title, meta}),
-      n: 1,
-      size: imageSize,
-      quality: imageQuality,
-      output_format: imageOutputFormat,
-    }),
-  });
+  const requestImage = async (model) => {
+    const response = await fetch(openAiImagesUrl(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model,
+        prompt: buildImagePrompt({title, meta}),
+        n: 1,
+        size: imageSize,
+        quality: imageQuality,
+        output_format: imageOutputFormat,
+      }),
+    });
+    const body = await response.text();
+    let data;
+    try {
+      data = JSON.parse(body);
+    } catch {
+      throw new Error(`OpenAI 이미지 응답을 해석하지 못함: ${body.slice(0, 200)}`);
+    }
+    return {response, body, data};
+  };
 
-  const body = await response.text();
-  let data;
-  try {
-    data = JSON.parse(body);
-  } catch {
-    throw new Error(`OpenAI 이미지 응답을 해석하지 못함: ${body.slice(0, 200)}`);
+  let {response, body, data} = await requestImage(imageModel);
+  // 쓰던 모델을 OpenAI 가 끝냈으면("The model '…' does not exist") 다음 모델로 한 번 더 만든다
+  if (!response.ok && imageModel !== NEXT_IMAGE_MODEL && /does not exist|model_not_found/i.test(data.error?.message || body)) {
+    imageModel = NEXT_IMAGE_MODEL;
+    ({response, body, data} = await requestImage(imageModel));
   }
 
   if (!response.ok) {
@@ -1239,7 +1277,7 @@ async function generateFeaturedImage({apiKey, title, meta, usdKrw}) {
     throw new Error("OpenAI 이미지 API가 b64_json 또는 url 이미지를 반환하지 않음");
   }
 
-  const estimatedUsd = estimateImageCostUsd({model: imageModel, quality: imageQuality, size: imageSize});
+  const estimatedUsd = estimateImageCostUsd({model: imageModel, quality: imageQuality, size: imageSize, usage: data.usage});
   return {
     buffer,
     mimeType,
@@ -1979,7 +2017,7 @@ const costSummary = results.reduce(
   {
     site,
     model,
-    imageModel: env.IMAGE_MODEL || DEFAULT_IMAGE_MODEL,
+    imageModel: imageModelName(env.IMAGE_MODEL),
     imageQuality: env.IMAGE_QUALITY || DEFAULT_IMAGE_QUALITY,
     imageSize: env.IMAGE_SIZE || DEFAULT_IMAGE_SIZE,
     success: 0,

@@ -25,7 +25,7 @@ import {tmpdir} from "node:os";
 import {dirname, join} from "node:path";
 import {pathToFileURL} from "node:url";
 
-export const 버전 = "2026-10-19b";
+export const 버전 = "2026-12-02a";
 const 공식저장소 = "makeit-edu/makeit-middle-kit";
 const 저장소꼴 = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 // 깃허브 토큰 꼴 (github_pat_… · ghp_… 등). 값은 어디에도 찍지 않는다.
@@ -39,6 +39,12 @@ const 내키트파일 = ["애드센스 승인글", "00_설정", "내키트.json"
 const 늘원본 = ["앱/커스텀.mjs", "앱/설치.mjs"];
 // 대본(앱/AGENTS.md) 준비 코드 속 저장소 줄을 이 키트의 저장소로 맞춘다. 승인글의 대본 최신화가 이 사본을 폴더에 깐다.
 const 저장소묶기 = (대본, 저장소이름) => String(대본).replace(/let 저장소 ?= ?"[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+";/g, (줄) => 줄.replace(/"[^"]*"/, `"${저장소이름}"`));
+// OpenAI 가 끝낸 그림 모델 (2026-12-01 gpt-image-1-mini·1.5·chatgpt-image-latest, 10/23 gpt-image-1).
+// 내 커스텀 키트는 옛 프로그램 사본을 받으므로, 받은 파일의 기본 그림 모델이 끝난 모델이면 지금 모델로 바꿔 쓴다 (저장소는 건드리지 않는다)
+const 끝난그림모델 = /^(gpt-image-1|gpt-image-1-mini|gpt-image-1\.5|chatgpt-image-latest|dall-e-[23])$/;
+const 그림모델맞추기 = (내용) => String(내용)
+  .replace(/(const DEFAULT_IMAGE_MODEL = ")([^"]*)(")/, (전체, 앞, 이름, 뒤) => (끝난그림모델.test(이름) ? `${앞}gpt-image-2${뒤}` : 전체))
+  .replace(/(const 그림모델 = ")([^"]*)(")/, (전체, 앞, 이름, 뒤) => (끝난그림모델.test(이름) ? `${앞}gpt-image-2${뒤}` : 전체));
 const 다듬기 = (값) => String(값 || "").trim().replace(/^https?:\/\/(www\.)?github\.com\//, "").replace(/[?#].*$/, "").replace(/\.git$/, "").replace(/\/+$/, "").split("/").slice(0, 2).join("/");
 const 브랜치 = "main";
 const 목록파일 = "앱/목록.json";
@@ -198,6 +204,7 @@ export async function 불러오기({작업폴더, 저장소: 받은저장소 = "
         }
       }
       if (파일 === "앱/AGENTS.md") 내용 = 저장소묶기(내용, 저장소);
+      if (커스텀 && 파일.endsWith(".mjs")) 내용 = 그림모델맞추기(내용);
       const 목적지 = join(임시폴더, 파일);
       await mkdir(dirname(목적지), {recursive: true});
       await writeFile(목적지, 내용, "utf8");

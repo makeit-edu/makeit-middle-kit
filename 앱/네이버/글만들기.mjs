@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 고칠 때마다 올린다 (앱/배포.sh 가 커밋에 고정해 배포한다).
-export const 버전 = "2026-09-23e";
+export const 버전 = "2026-12-02a";
 
 const 여기 = path.dirname(fileURLToPath(import.meta.url));
 const 프로젝트 = path.resolve(여기, "..");
@@ -26,6 +26,8 @@ const 프로젝트 = path.resolve(여기, "..");
 // 글 1개 약 64원 (글 약 33원 + 사진 3장 약 31원, 2026-09-23 실측).
 const 글모델 = "gpt-5.4-mini";
 const 그림모델 = "gpt-image-2";
+// gpt-image-2 는 2027-02-10 에 끝난다(OpenAI 공식 표). 그 뒤 "does not exist" 가 나면 이 모델로 한 번 더 그린다 (정사각 저화질 실측 장당 약 $0.025)
+const 다음그림모델 = "gpt-image-2.6-flare";
 const 그림화질 = "low";
 
 async function 오픈AI(키, 경로, body) {
@@ -232,17 +234,26 @@ export function 최종그림프롬프트(장면) {
 }
 
 export async function 그림그리기({ 키, 프롬프트, 저장경로 }) {
-  const j = await 오픈AI(키, "/images/generations", {
-    model: 그림모델,
+  const 그리기 = (model) => 오픈AI(키, "/images/generations", {
+    model,
     prompt: 최종그림프롬프트(프롬프트),
     size: "1024x1024",
     quality: 그림화질,
     n: 1,
   });
+  let 쓴모델 = 그림모델;
+  let j;
+  try {
+    j = await 그리기(쓴모델);
+  } catch (e) {
+    if (!/does not exist|model_not_found/i.test(String(e?.message || e))) throw e;
+    쓴모델 = 다음그림모델;
+    j = await 그리기(쓴모델);
+  }
   const b64 = j.data && j.data[0] && j.data[0].b64_json;
   if (!b64) throw new Error("그림 모델이 이미지를 안 돌려줌");
   await writeFile(저장경로, Buffer.from(b64, "base64"));
-  return { 저장경로, 사용량: { model: 그림모델, input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0 } };
+  return { 저장경로, 사용량: { model: 쓴모델, input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0 } };
 }
 
 // 파일명에 넣을 키워드. 한글·영문·숫자만 남기고 띄어쓰기는 '-' 로. (네이버는 이미지 파일명도 본다)
