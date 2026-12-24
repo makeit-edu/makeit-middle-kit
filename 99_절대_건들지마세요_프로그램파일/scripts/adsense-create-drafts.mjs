@@ -14,6 +14,9 @@ const programRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const projectRoot = String(process.env.MAKEIT_PROJECT_ROOT || "").trim() || dirname(programRoot);
 const GPT54_MINI_INPUT_PER_1M = 0.75;
 const GPT54_MINI_OUTPUT_PER_1M = 4.5;
+// 2026-12-24 제이디님 요청: 글 모델 gpt-5.4-mini → gpt-6.1-terra. 수강생 계정에서 아직 못 쓰면 예전 모델로 이어서 만든다.
+const DEFAULT_ARTICLE_MODEL = "gpt-6.1-terra";
+const FALLBACK_ARTICLE_MODEL = "gpt-5.4-mini";
 const DEFAULT_USD_KRW = 1543.57527;
 // 2026-12-02: OpenAI 가 12/1 gpt-image-1-mini·1.5·chatgpt-image-latest 를 끝냈다(gpt-image-1 은 10/23). 저화질 1536x1024 한 장 약 $0.005 (실측 출력 158토큰).
 // gpt-image-2 도 2027-02-10 에 끝난다(공식 표). 그때 "does not exist" 가 나면 NEXT_IMAGE_MODEL 로 한 번 더 만든다 (같은 조건 실측 장당 약 $0.02).
@@ -551,6 +554,7 @@ function extractUsage(data) {
 // 계산했다. 모델을 바꾸면 화면의 "약 N원"이 조용히 틀린 값이 된다.
 const MODEL_PRICE_PER_1M = {
   "gpt-5.4-mini": {input: GPT54_MINI_INPUT_PER_1M, output: GPT54_MINI_OUTPUT_PER_1M},
+  "gpt-6.1-terra": {input: 1, output: 5}, // OpenAI 가격표 2026-12-24
 };
 
 function estimateCost({model, inputTokens, outputTokens, usdKrw}) {
@@ -584,6 +588,34 @@ function 단계(글번호, 전체, 문구, 제목 = "") {
 
 function openAiResponsesUrl() {
   return env.OPENAI_RESPONSES_URL || "https://api.openai.com/v1/responses";
+}
+
+// 예전 .env.local 에는 옛 기본값(gpt-5.4-mini)이 적혀 있다. 수강생이 고른 값이 아니므로 지금 기본 모델로 바꿔 쓴다.
+function articleModelName(name) {
+  const value = String(name || "").trim();
+  return !value || value === FALLBACK_ARTICLE_MODEL ? DEFAULT_ARTICLE_MODEL : value;
+}
+
+// 글 요청은 모두 여기로 보낸다.
+// 생각하기(reasoning)를 꺼서 보낸다. gpt-5.4-mini 는 기본이 none 이었지만 gpt-6.1-terra 는 medium 이라,
+// 그대로 두면 생각하는 데 출력 한도를 써서 글이 끊기고 비용이 는다.
+async function requestText({apiKey, model: wanted, input, maxOutputTokens}) {
+  const send = async (name) => {
+    const response = await fetch(openAiResponsesUrl(), {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({model: name, input, reasoning: {effort: "none"}, max_output_tokens: maxOutputTokens}),
+    });
+    return {response, body: await response.text()};
+  };
+  const first = await send(wanted);
+  if (first.response.ok || wanted === FALLBACK_ARTICLE_MODEL) return first;
+  if (!/model_not_found|does not exist|does not have access to model/i.test(first.body)) return first;
+  model = FALLBACK_ARTICLE_MODEL; // 이 실행의 남은 글과 비용 기록도 실제 쓴 모델로
+  return send(model);
 }
 
 function openAiImagesUrl() {
@@ -1099,23 +1131,15 @@ async function generatePostMeta({apiKey, model, title, 고정키워드 = ""}) {
     "}",
   ].join("\n");
 
-  const response = await fetch(openAiResponsesUrl(), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      input: [
-        {role: "system", content: systemPrompt},
-        {role: "user", content: userPrompt},
-      ],
-      max_output_tokens: 2000,
-    }),
+  const {response, body} = await requestText({
+    apiKey,
+    model,
+    input: [
+      {role: "system", content: systemPrompt},
+      {role: "user", content: userPrompt},
+    ],
+    maxOutputTokens: 2000,
   });
-
-  const body = await response.text();
   let data;
   try {
     data = JSON.parse(body);
@@ -1450,23 +1474,15 @@ async function generateArticle({apiKey, model, title, minChars, 키워드 = ""})
     "- 표는 모든 행의 칸 수가 같아야 함",
   ].join("\n");
 
-  const response = await fetch(openAiResponsesUrl(), {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model,
-      input: [
-        {role: "system", content: systemPrompt},
-        {role: "user", content: userPrompt},
-      ],
-      max_output_tokens: Number(env.ARTICLE_MAX_OUTPUT_TOKENS || 12000),
-    }),
+  const {response, body} = await requestText({
+    apiKey,
+    model,
+    input: [
+      {role: "system", content: systemPrompt},
+      {role: "user", content: userPrompt},
+    ],
+    maxOutputTokens: Number(env.ARTICLE_MAX_OUTPUT_TOKENS || 12000),
   });
-
-  const body = await response.text();
   let data;
   try {
     data = JSON.parse(body);
@@ -1518,12 +1534,12 @@ async function extendArticle({apiKey, model, title, html, 부족자수}) {
     "----- 이미 쓰인 본문 -----",
     stripTags(html).slice(0, 6000),
   ].join("\n");
-  const response = await fetch(openAiResponsesUrl(), {
-    method: "POST",
-    headers: {Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json"},
-    body: JSON.stringify({model, input: [{role: "system", content: systemPrompt}, {role: "user", content: userPrompt}], max_output_tokens: Number(env.ARTICLE_MAX_OUTPUT_TOKENS || 12000)}),
+  const {response, body} = await requestText({
+    apiKey,
+    model,
+    input: [{role: "system", content: systemPrompt}, {role: "user", content: userPrompt}],
+    maxOutputTokens: Number(env.ARTICLE_MAX_OUTPUT_TOKENS || 12000),
   });
-  const body = await response.text();
   let data;
   try { data = JSON.parse(body); } catch { throw new Error(`OpenAI 응답을 해석하지 못함: ${body.slice(0, 200)}`); }
   if (!response.ok) throw new Error(`OpenAI API 실패: ${data.error?.message || body.slice(0, 300)}`);
@@ -1654,7 +1670,7 @@ const limit = Number(argValue("limit", "0"));
 const includeUsedTitles = ["1", "true", "yes"].includes(argValue("include-used", "0").toLowerCase());
 const dryRun = ["1", "true", "yes"].includes(argValue("dry-run", "0").toLowerCase());
 const prefix = sitePrefix(site);
-const model = env.ARTICLE_MODEL || "gpt-5.4-mini";
+let model = articleModelName(env.ARTICLE_MODEL);
 const minChars = Number(env.ARTICLE_MIN_CHARS || 3000);
 const titlesPath = resolveTitleFile(projectRoot, site, argValue("titles", ""));
 const outputDir = join(programRoot, "makeit-adsense", "outputs", `site-${String(site).padStart(2, "0")}`);

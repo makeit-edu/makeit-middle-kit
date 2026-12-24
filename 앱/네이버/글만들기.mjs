@@ -16,7 +16,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 고칠 때마다 올린다 (앱/배포.sh 가 커밋에 고정해 배포한다).
-export const 버전 = "2026-12-02a";
+export const 버전 = "2026-12-24a";
 
 const 여기 = path.dirname(fileURLToPath(import.meta.url));
 const 프로젝트 = path.resolve(여기, "..");
@@ -24,7 +24,9 @@ const 프로젝트 = path.resolve(여기, "..");
 // 2026-09-23 진현님: 글 1개 50원 이하 (승인글처럼). 예전 gpt-5.2 + gpt-image-2 보통 화질은 약 390원이었고 그중 사진 3장이 85%.
 // 그래서 글은 승인글과 같은 gpt-5.4-mini. 사진은 진현님 결정으로 한 단계 위 gpt-image-2 저화질 (장당 약 10원, 1-mini 저화질은 약 4원이지만 품질 차이가 큼).
 // 글 1개 약 64원 (글 약 33원 + 사진 3장 약 31원, 2026-09-23 실측).
-const 글모델 = "gpt-5.4-mini";
+// 2026-12-24 제이디님 요청: gpt-5.4-mini → gpt-6.1-terra. 수강생 계정에서 아직 못 쓰면 예전 모델로 이어서 쓴다.
+const 글모델 = "gpt-6.1-terra";
+const 예전글모델 = "gpt-5.4-mini";
 const 그림모델 = "gpt-image-2";
 // gpt-image-2 는 2027-02-10 에 끝난다(OpenAI 공식 표). 그 뒤 "does not exist" 가 나면 이 모델로 한 번 더 그린다 (정사각 저화질 실측 장당 약 $0.025)
 const 다음그림모델 = "gpt-image-2.6-flare";
@@ -40,6 +42,20 @@ async function 오픈AI(키, 경로, body) {
   const j = await r.json();
   if (!r.ok) throw new Error(`OpenAI ${경로} ${r.status}: ${(j.error && j.error.message) || JSON.stringify(j).slice(0, 200)}`);
   return j;
+}
+
+// 글 요청. 돌려주는 값에 실제로 쓴 모델 이름을 붙인다 (비용 기록용)
+async function 글요청(키, body) {
+  let 쓴모델 = 글모델;
+  let j;
+  try {
+    j = await 오픈AI(키, "/responses", { ...body, model: 쓴모델 });
+  } catch (e) {
+    if (!/model_not_found|does not exist|does not have access to model/i.test(String(e?.message || e))) throw e;
+    쓴모델 = 예전글모델;
+    j = await 오픈AI(키, "/responses", { ...body, model: 쓴모델 });
+  }
+  return { ...j, 쓴모델 };
 }
 
 // 원고 JSON 의 형식 (naver-typing.mjs 가 읽는 그대로) + 사진 블록에 '프롬프트' 를 더 받는다
@@ -132,8 +148,7 @@ ${후킹규칙}
 - 전체 문단 글자 수(띄어쓰기 빼고)는 1,800~2,600자. 1,800자보다 짧으면 실패다.`;
 
   const 입력 = 벤치마크 ? `벤치마크 구조:\n${JSON.stringify(벤치마크, null, 1)}` : `주제 키워드: ${키워드}`;
-  const j = await 오픈AI(키, "/responses", {
-    model: 글모델,
+  const j = await 글요청(키, {
     input: [{ role: "developer", content: 지시 }, { role: "user", content: 입력 }],
     text: { format: { type: "json_schema", name: "naver_post", schema: 원고형식, strict: true } },
     reasoning: { effort: "low" },
@@ -143,13 +158,12 @@ ${후킹규칙}
     if (!본문) throw new Error("글 모델이 본문을 안 돌려줌: " + JSON.stringify(응답).slice(0, 300));
     return JSON.parse(본문.text);
   };
-  const 쓴돈 = [{ model: 글모델, input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0 }];
+  const 쓴돈 = [{ model: j.쓴모델, input_tokens: j.usage?.input_tokens || 0, output_tokens: j.usage?.output_tokens || 0 }];
   let 원고 = 꺼내기(j);
   // 분량 보충 — 싼 모델은 글을 짧게 쓰는 버릇이 있다 (2026-09-23 실측 704자). 모자라면 한 번 늘려 쓰게 한다. 수강생에게는 알리지 않는다.
   const 글자수 = (w) => (w.블록 || []).filter((b) => b.종류 === "문단").flatMap((b) => b.글 || []).join("").replace(/\s/g, "").length;
   if (글자수(원고) < 1800) {
-    const j2 = await 오픈AI(키, "/responses", {
-      model: 글모델,
+    const j2 = await 글요청(키, {
       input: [
         { role: "developer", content: 지시 },
         { role: "user", content: 입력 },
@@ -159,7 +173,7 @@ ${후킹규칙}
       text: { format: { type: "json_schema", name: "naver_post", schema: 원고형식, strict: true } },
       reasoning: { effort: "low" },
     });
-    쓴돈.push({ model: 글모델, input_tokens: j2.usage?.input_tokens || 0, output_tokens: j2.usage?.output_tokens || 0 });
+    쓴돈.push({ model: j2.쓴모델, input_tokens: j2.usage?.input_tokens || 0, output_tokens: j2.usage?.output_tokens || 0 });
     try { const 늘린 = 꺼내기(j2); if (글자수(늘린) > 글자수(원고)) 원고 = 늘린; } catch {}
   }
   // 사진 자리 채우기 — 싼 모델이 사진 블록을 통째로 빼먹을 때가 있다 (2026-09-23 실측: 33블록 중 사진 0).
@@ -171,13 +185,12 @@ ${후킹규칙}
     const 고른 = 소제목들.length ? Array.from({ length: 모자람 }, (_, k) => 소제목들[Math.min(소제목들.length - 1, Math.floor(((k + 0.5) * 소제목들.length) / 모자람))]) : [];
     let 장면들 = [];
     try {
-      const j3 = await 오픈AI(키, "/responses", {
-        model: 글모델,
+      const j3 = await 글요청(키, {
         input: [{ role: "user", content: `블로그 글 "${원고.제목}" 에 넣을 사진 ${모자람}장의 장면을 영어로 묘사해라. 각 사진은 아래 소제목 하나씩의 메시지를 상징하는 장면이다. 사물·장소·상황·분위기만, 글자가 들어갈 만한 것(간판·문서·화면·책)과 사람 얼굴은 넣지 않는다. 1~2문장씩.\n${고른.map((x, k) => `${k + 1}. ${[].concat(x.b.글).join(" ")}`).join("\n")}` }],
         text: { format: { type: "json_schema", name: "scenes", strict: true, schema: { type: "object", additionalProperties: false, properties: { scenes: { type: "array", items: { type: "string" } } }, required: ["scenes"] } } },
         reasoning: { effort: "low" },
       });
-      쓴돈.push({ model: 글모델, input_tokens: j3.usage?.input_tokens || 0, output_tokens: j3.usage?.output_tokens || 0 });
+      쓴돈.push({ model: j3.쓴모델, input_tokens: j3.usage?.input_tokens || 0, output_tokens: j3.usage?.output_tokens || 0 });
       장면들 = 꺼내기(j3).scenes || [];
     } catch {}
     // 뒤에서부터 넣어야 앞 위치가 안 밀린다. 소제목 바로 다음 문단 뒤에 넣는다.
